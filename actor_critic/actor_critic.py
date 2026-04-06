@@ -73,6 +73,41 @@ class ActorCritic:
         self.actor_optimizer.step()  # 更新策略网络的参数
         self.critic_optimizer.step()  # 更新价值网络的参数
 
+    def update_gae(self, transition_dict):
+        states = torch.tensor(transition_dict['states'],
+                              dtype=torch.float).to(self.device)
+        actions = torch.tensor(transition_dict['actions']).view(-1, 1).to(
+            self.device)
+        rewards = torch.tensor(transition_dict['rewards'],
+                               dtype=torch.float).view(-1, 1).to(self.device)
+        next_states = torch.tensor(transition_dict['next_states'],
+                                   dtype=torch.float).to(self.device)
+        dones = torch.tensor(transition_dict['dones'],
+                             dtype=torch.float).view(-1, 1).to(self.device)
+
+        td_target = rewards + self.gamma * self.critic(next_states) * (1 - dones)
+        td_delta = td_target - self.critic(states)  # 时序差分误差
+        # GAE计算
+        lastgaelam = 0
+        ppo_gamma = 0.95
+        ppo_lam = 0.95
+        Adv = torch.zeros_like(td_delta)
+        for i in reversed(range(len(td_delta))):
+            lastgaelam = td_delta[i] + ppo_gamma * ppo_lam * lastgaelam
+            Adv[i] = lastgaelam
+
+        log_probs = torch.log(self.actor(states).gather(1, actions))
+        actor_loss = torch.mean(-log_probs * Adv.detach())
+        # 均方误差损失函数
+        critic_loss = torch.mean(
+            F.mse_loss(self.critic(states), td_target.detach()))
+        self.actor_optimizer.zero_grad()
+        self.critic_optimizer.zero_grad()
+        actor_loss.backward()  # 计算策略网络的梯度
+        critic_loss.backward()  # 计算价值网络的梯度
+        self.actor_optimizer.step()  # 更新策略网络的参数
+        self.critic_optimizer.step()  # 更新价值网络的参数
+
 actor_lr = 1e-3
 critic_lr = 1e-2
 num_episodes = 1000
@@ -91,6 +126,7 @@ agent = ActorCritic(state_dim, hidden_dim, action_dim, actor_lr, critic_lr,
                     gamma, device)
 
 return_list = rl_utils.train_on_policy_agent(env, agent, num_episodes)
+# return_list = rl_utils.train_on_policy_agent_gae(env, agent, num_episodes)
 
 episodes_list = list(range(len(return_list)))
 plt.plot(episodes_list, return_list)
